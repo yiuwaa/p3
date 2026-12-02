@@ -161,6 +161,78 @@ header h1 { font-size: 1.35rem; margin: 0; color: #1e3a8a; font-weight: 800; }
   margin: 12px 0;
   font-size: 1.1rem;
   line-height: 1.65;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.bubble:hover { border-color: #2563eb; }
+.bubble::after {
+  content: "";
+  position: absolute;
+  left: 34px;
+  bottom: -16px;
+  border: 9px solid transparent;
+  border-top-color: var(--ink);
+}
+.bubble b { color: #1d6fd6; }
+.bubble.speaking {
+  border-color: #d97706;
+  background: #fffbeb;
+  box-shadow: 0 0 0 4px rgba(255, 217, 61, 0.65);
+  transform: scale(1.015);
+  margin-top: 24px;
+}
+.bubble.speaking::before {
+  content: attr(data-speaker-badge);
+  position: absolute;
+  top: -15px;
+  left: 16px;
+  background: #ffd93d;
+  color: #2b2b2b;
+  border: 2px solid #d97706;
+  border-radius: 999px;
+  padding: 1px 12px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.12);
+  animation: pop 0.25s ease;
+}
+.bubble.speaking::after { border-top-color: #d97706; }
+.narr { font-size: 1.15rem; line-height: 1.8; margin: 10px 0; }
+.letter {
+  background: #f0f9ff;
+  border: 2px dashed #0284c7;
+  border-radius: 14px;
+  padding: 16px 20px;
+  font-size: 1.1rem;
+  line-height: 1.8;
+  transform: rotate(-1deg);
+  box-shadow: 3px 4px 0 #bae6fd;
+  position: relative;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.letter:hover { border-color: #0369a1; }
+.letter.speaking {
+  border: 3px solid #d97706;
+  background: #fffbeb;
+  box-shadow: 0 0 0 4px rgba(255, 217, 61, 0.65);
+  transform: rotate(0deg) scale(1.015);
+  margin-top: 24px;
+}
+.letter.speaking::before {
+  content: attr(data-speaker-badge);
+  position: absolute;
+  top: -15px;
+  left: 16px;
+  background: #ffd93d;
+  color: #2b2b2b;
+  border: 2px solid #d97706;
+  border-radius: 999px;
+  padding: 1px 12px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.12);
+  animation: pop 0.25s ease;
 }
 .bubble::after {
   content: "";
@@ -312,7 +384,8 @@ header h1 { font-size: 1.35rem; margin: 0; color: #1e3a8a; font-weight: 800; }
     <h1>📘 長方形尋親記</h1>
     <div class="progress" id="prog"></div>
     <div class="tools">
-      <button type="button" id="readBtn" title="朗讀本頁">🔊 朗讀</button>
+      <button type="button" id="readBtn" title="朗讀本頁旁白">🔊 朗讀</button>
+      <button type="button" id="readDialogBtn" title="朗讀本頁所有對話">💬 朗讀對話</button>
       <button type="button" id="homeBtn" title="返回封面">🏠 封面</button>
     </div>
   </header>
@@ -325,6 +398,193 @@ header h1 { font-size: 1.35rem; margin: 0; color: #1e3a8a; font-weight: 800; }
 </div>
 
 <script>
+/* ==========================================
+   廣東話語音朗讀、正音字典與多角色聲線系統
+   ========================================== */
+const VOICE_PROFILES = {
+  '方方': { pitch: 0.88, rate: 0.90, gender: 'male', badge: '👔 方方說話中…' },
+  '小正': { pitch: 1.48, rate: 0.96, gender: 'youth', badge: '👦 小正說話中…' },
+  '阿平爺爺': { pitch: 0.52, rate: 0.80, gender: 'male', badge: '👴 阿平爺爺說話中…' },
+  '爺爺': { pitch: 0.52, rate: 0.80, gender: 'male', badge: '👴 阿平爺爺說話中…' },
+  '阿三': { pitch: 1.65, rate: 1.04, gender: 'youth', badge: '🔺 阿三說話中…' },
+  '歪歪': { pitch: 1.25, rate: 1.08, gender: 'quirky', badge: '🤪 歪歪說話中…' },
+  '旁白': { pitch: 1.02, rate: 0.92, gender: 'neutral', badge: '📖 旁白導讀中…' }
+};
+
+let speechSessionId = 0;
+let speechWatchdog = null;
+
+function normalizeCantoneseTTS(text) {
+  return text
+    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\uFE0F\u200D]/gu, '')
+    .replace(/①/g, '第一，')
+    .replace(/②/g, '第二，')
+    .replace(/③/g, '第三，')
+    .replace(/——/g, '，')
+    .replace(/長方形/g, '牆方形')
+    .replace(/兩長兩短/g, '兩牆兩短')
+    .replace(/一樣長/g, '一樣牆')
+    .replace(/正方形/g, '政方形')
+    .replace(/小正/g, '小政')
+    .replace(/歪歪/g, ' Y Y ')
+    .replace(/歪/g, ' Y ')
+    .replace(/麼/g, '摩')
+    .replace(/嗎/g, '媽')
+    .replace(/\n+/g, '，')
+    .replace(/[，,]{2,}/g, '，')
+    .replace(/\s+/g, ' ');
+}
+
+function splitIntoEvenChunks(text) {
+  const parts = text.match(/[^。！？；.!?;]+[。！？；.!?;]*/g);
+  if (!parts) return [text];
+  return parts.map(s => s.trim()).filter(Boolean);
+}
+
+function getCantoneseVoicesPool() {
+  if (!('speechSynthesis' in window)) return { primary: null, male: null, female: null };
+  const all = speechSynthesis.getVoices();
+  const hkVoices = all.filter(v => {
+    const lang = v.lang.replace('_', '-').toLowerCase();
+    return lang === 'zh-hk' || lang === 'yue-hant-hk' || lang.includes('hk') || lang.includes('yue');
+  });
+  const pool = hkVoices.length > 0 ? hkVoices : all.filter(v => v.lang.toLowerCase().startsWith('zh'));
+
+  const maleVoice = pool.find(v => /danny|ivan|wanlung|man|male|男/i.test(v.name)) || pool[pool.length - 1] || null;
+  const femaleVoice = pool.find(v => /sinji|hiugaai|hiumaan|woman|female|女/i.test(v.name)) || pool[0] || null;
+
+  return {
+    primary: femaleVoice || pool[0] || null,
+    male: maleVoice || femaleVoice || pool[0] || null,
+    female: femaleVoice || pool[0] || null
+  };
+}
+
+function selectVoiceForRole(role) {
+  const pool = getCantoneseVoicesPool();
+  const profile = VOICE_PROFILES[role] || VOICE_PROFILES['旁白'];
+  if (profile.gender === 'male') return pool.male;
+  if (profile.gender === 'youth') return pool.female;
+  return pool.primary;
+}
+
+function clearSpeakingHighlight() {
+  document.querySelectorAll('.bubble.speaking, .letter.speaking').forEach(el => {
+    el.classList.remove('speaking');
+    el.removeAttribute('data-speaker-badge');
+  });
+}
+
+function resetSpeechButtons() {
+  const rb = document.getElementById('readBtn');
+  const rdb = document.getElementById('readDialogBtn');
+  if (rb) rb.textContent = '🔊 朗讀';
+  if (rdb) rdb.textContent = '💬 朗讀對話';
+}
+
+function stopSpeech() {
+  speechSessionId++;
+  if (speechWatchdog) {
+    clearTimeout(speechWatchdog);
+    speechWatchdog = null;
+  }
+  if ('speechSynthesis' in window) {
+    speechSynthesis.cancel();
+  }
+  clearSpeakingHighlight();
+  resetSpeechButtons();
+}
+
+function speakSequence(segments, activeBtn) {
+  if (!('speechSynthesis' in window) || !segments || segments.length === 0) return;
+
+  const isSameActive = activeBtn && activeBtn.textContent.includes('停止');
+  stopSpeech();
+  if (isSameActive) return;
+
+  const expandedSegments = [];
+  segments.forEach(seg => {
+    const cleanFull = normalizeCantoneseTTS(seg.text).trim();
+    if (!cleanFull) return;
+    const chunks = splitIntoEvenChunks(cleanFull);
+    chunks.forEach(chunk => {
+      expandedSegments.push({ role: seg.role, text: chunk, el: seg.el });
+    });
+  });
+
+  if (expandedSegments.length === 0) return;
+
+  const currentSession = ++speechSessionId;
+  let idx = 0;
+
+  if (activeBtn) activeBtn.textContent = '⏹️ 停止';
+
+  function playNextSegment() {
+    if (currentSession !== speechSessionId) return;
+    if (speechWatchdog) {
+      clearTimeout(speechWatchdog);
+      speechWatchdog = null;
+    }
+
+    if (idx >= expandedSegments.length) {
+      clearSpeakingHighlight();
+      resetSpeechButtons();
+      return;
+    }
+
+    const seg = expandedSegments[idx++];
+    const profile = VOICE_PROFILES[seg.role] || VOICE_PROFILES['旁白'];
+    const voice = selectVoiceForRole(seg.role);
+
+    clearSpeakingHighlight();
+    if (seg.el) {
+      seg.el.setAttribute('data-speaker-badge', profile.badge);
+      seg.el.classList.add('speaking');
+      seg.el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    const u = new SpeechSynthesisUtterance(seg.text);
+    u.lang = 'zh-HK';
+    u.pitch = profile.pitch;
+    u.rate = profile.rate;
+    if (voice) u.voice = voice;
+
+    let finished = false;
+    const advance = () => {
+      if (finished) return;
+      finished = true;
+      if (speechWatchdog) {
+        clearTimeout(speechWatchdog);
+        speechWatchdog = null;
+      }
+      if (currentSession === speechSessionId) {
+        setTimeout(playNextSegment, 180);
+      }
+    };
+
+    u.onend = advance;
+    u.onerror = advance;
+
+    const estimatedMs = Math.max(3500, seg.text.length * 460);
+    speechWatchdog = setTimeout(advance, estimatedMs);
+
+    speechSynthesis.speak(u);
+  }
+
+  playNextSegment();
+}
+
+function parseBubbleSpeech(bubbleEl) {
+  const raw = (bubbleEl.textContent || bubbleEl.innerText || '').trim();
+  const match = raw.match(/^(方方|小正|阿平爺爺|爺爺|阿三|歪歪)(?:（[^）]*）|\([^)]*\))?[：:]\s*([\s\S]+)$/);
+  if (match) {
+    const role = match[1];
+    const content = match[2].replace(/[「」『』]/g, '').trim();
+    return { role, text: content, el: bubbleEl };
+  }
+  return { role: '旁白', text: raw.replace(/[「」『』]/g, '').trim(), el: bubbleEl };
+}
+
 /* ==========================================
    SVG 圖形與角色渲染器
    ========================================== */
@@ -460,14 +720,14 @@ const QUIZ = {
     options: [
       { t: '📐 一把三角尺（可以量度直角，也可以幫忙檢查對邊是否平行）', ok: true, fb: '好主意！三角尺既可以檢查直角，又能幫忙驗證對邊是否平行。方方帶着三角尺出發囉！' },
       { t: '🧭 一個圓規', ok: false, fb: '圓規是用來畫圓形的，幫不了方方檢查直角與平行線啊！再想想。' },
-      { t: '🍬 一盒朱古力', ok: false, fb: '朱古力雖然好吃，但不能用來量度幾何特徵呢！再選一次。' }
+      { t: '🍬 一盒朱古力', ok: false, fb: '朱古力雖然好吃，但不能用來量度幾何性質呢！再選一次。' }
     ]
   },
   q3: {
-    q: '方方發現小正（正方形）擁有長方形的所有特徵（四條邊、兩組對邊平行、四個直角）。那麼，小正也是長方形嗎？',
+    q: '方方發現小正（正方形）擁有長方形的所有性質（四條邊、兩組對邊平行、四個直角）。那麼，小正也是長方形嗎？',
     options: [
       { t: '不是，正方形和長方形是兩種完全無關的圖形。', ok: false, fb: '想一想：長方形的三個基本條件，小正是不是「全部都符合」呢？' },
-      { t: '是！因為正方形具備長方形的全部特徵，所以所有正方形都是長方形。', ok: true, fb: '完全正確！小正只是在長方形的基礎上多了一個特徵：四條邊長度相等。他是「特別的長方形」！' }
+      { t: '是！因為正方形具備長方形的全部性質，所以所有正方形都是長方形。', ok: true, fb: '完全正確！小正只是在長方形的基礎上多了一個性質：四條邊長度相等。他是「特別的長方形」！' }
     ]
   },
   q4: {
@@ -494,14 +754,14 @@ const QUIZ = {
   q7a: {
     q: '方方（長方形）是平行四邊形嗎？',
     options: [
-      { t: '是！長方形具備平行四邊形的所有特徵（四條邊、兩組對邊分別平行）。', ok: true, fb: '答對了！長方形繼承了爺爺的全部特徵，所以所有長方形都是平行四邊形。' },
-      { t: '不是，因為長方形有直角，爺爺沒有。', ok: false, fb: '擁有額外的特徵（四個直角）不會令它失去平行四邊形的資格啊！再想想。' }
+      { t: '是！長方形具備平行四邊形的所有性質（四條邊、兩組對邊分別平行）。', ok: true, fb: '答對了！長方形繼承了爺爺的全部性質，所以所有長方形都是平行四邊形。' },
+      { t: '不是，因為長方形有直角，爺爺沒有。', ok: false, fb: '擁有額外的性質（四個直角）不會令它失去平行四邊形的資格啊！再想想。' }
     ]
   },
   q7b: {
     q: '反過來問：阿平爺爺（平行四邊形）是長方形嗎？',
     options: [
-      { t: '是！因為他是長方形的爺爺。', ok: false, fb: '是不是長方形要看幾何特徵：長方形必須有四個直角，爺爺有嗎？' },
+      { t: '是！因為他是長方形的爺爺。', ok: false, fb: '是不是長方形要看幾何性質：長方形必須有四個直角，爺爺有嗎？' },
       { t: '不是。爺爺沒有四個直角，所以平行四邊形不一定是長方形。', ok: true, fb: '太棒了！大圈包含小圈，但大圈不能放進小圈——平行四邊形不一定是長方形！' }
     ]
   }
@@ -583,15 +843,15 @@ const pages = [
     narr: '在長方形村裏，住着一個叫方方的藍色長方形。他有四條邊，兩組對邊平行，四個直角，而且對邊長度相等。點選下面的按鈕看看！',
     render: () => `
       <h2 class="pagetitle">第一章：認識方方</h2>
-      <p class="narr">在四邊形村裏，住着一個戴紅色領結的藍色長方形——「<b>方方</b>」。方方有<b>四條邊</b>，他最自豪的三個特徵是……<br>👉 <b>點選下面的按鈕</b>，看看方方身上會出現什麼！</p>
+      <p class="narr">在四邊形村裏，住着一個戴紅色領結的藍色長方形——「<b>方方</b>」。方方有<b>四條邊</b>，他最自豪的三個性質是……<br>👉 <b>點選下面的按鈕</b>，看看方方身上會出現什麼！</p>
       <div class="scene village"><div class="stage" id="heroShape">${chara('rect',{tie:true,size:210},'方方（長方形）')}</div></div>
       <div class="feat-btns">
         <button type="button" data-feature="parallel">🔴🔵 兩組對邊平行</button>
         <button type="button" data-feature="right">📐 四個直角</button>
         <button type="button" data-feature="equalOpp">📏 對邊長度相等（兩長兩短）</button>
       </div>
-      <div class="rule" id="featText">點按按鈕觀察特徵。</div>
-      <p class="narr" id="featHint" style="text-align:center; color:#666">觀察完三個特徵就可以繼續 ✨</p>
+      <div class="rule" id="featText">點按按鈕觀察性質。</div>
+      <p class="narr" id="featHint" style="text-align:center; color:#666">觀察完三個性質就可以繼續 ✨</p>
       ${nextBtn(true)}
     `,
     after: () => { state.seen = new Set(); }
@@ -604,7 +864,7 @@ const pages = [
       <div class="letter">
         親愛的方方：<br>
         我是你的<b>阿平爺爺</b>，週末來山頂參加「平行四邊形家族聚會」吧！<br>
-        記住，我們家族的每位成員都具備<b>兩個核心特徵</b>：<br>
+        記住，我們家族的每位成員都具備<b>兩個核心性質</b>：<br>
         ① 有<b>四條邊</b><br>
         ② <b>兩組對邊分別平行</b><br>
         （附註：我還給村裏的<b>小正</b>寄了信，你們可以在山腳會合一起上山！）<br>
@@ -616,13 +876,13 @@ const pages = [
     `
   },
   { // 3 山腳遇見小正（視角重現！）
-    narr: '方方來到山腳，遇見了正方形小正。方方拿出長方形標準檢查小正：有四條邊、兩組對邊平行、有四個直角！方方驚喜地說：小正，你擁有了長方形的所有特徵，原來你也是長方形！',
+    narr: '方方來到山腳，遇見了正方形小正。方方拿出長方形標準檢查小正：有四條邊、兩組對邊平行、有四個直角！方方驚喜地說：小正，你擁有了長方形的所有性質，原來你也是長方形！',
     render: () => `
       <h2 class="pagetitle">第三章：山腳遇見小正 🤝</h2>
       <p class="narr">方方來到山腳，果然遇見了同樣準備上山的橙色正方形——<b>小正</b>！方方好奇地用自己的標準檢查小正：</p>
       <div class="scene valley"><div class="stage">${chara('rect',{tie:true,parallel:true,right:true,size:185},'方方（長方形）')}${chara('square',{hair:true,parallel:true,right:true,size:160},'小正（正方形）','wiggle')}</div></div>
       ${cardCheck([[true,'四條邊'],[true,'兩組對邊分別平行（紅對紅、藍對藍）'],[true,'四個直角']])}
-      <div class="bubble">方方（大驚喜）：「天啊！小正，你擁有我們<b>長方形的所有特徵</b>——四條邊、對邊平行、四個直角！<b>原來你也是長方形！</b>」</div>
+      <div class="bubble">方方（大驚喜）：「天啊！小正，你擁有我們<b>長方形的所有性質</b>——四條邊、對邊平行、四個直角！<b>原來你也是長方形！</b>」</div>
       <div class="bubble">小正：「真的嗎？但我四條邊都一樣長呢！」</div>
       <div class="bubble">方方：「那代表你是我們長方形家族裏最特別的成員，大家叫你<b>正方形</b>！」</div>
       ${quizHTML('q3','#nextBtn,.r3')}
@@ -630,7 +890,7 @@ const pages = [
         <div class="nest n2"><span class="lbl">🟦 長方形（方方）<small>（四條邊・兩組對邊分別平行・四個直角）</small></span>
           <div class="nest n3"><span class="lbl">🟧 正方形（小正）<small>（四條邊・兩組對邊分別平行・四個直角・四條邊長度相等）</small></span></div>
         </div>
-        <div class="rule">📌 <b>所有正方形都是長方形</b>——因為正方形具備長方形的全部特徵。</div>
+        <div class="rule">📌 <b>所有正方形都是長方形</b>——因為正方形具備長方形的全部性質。</div>
         <div class="rule warn">⚠️ 但長方形<b>不一定是</b>正方形——方方兩長兩短，不是四條邊都一樣長。</div>
       </div>
       ${nextBtn(true)}
@@ -699,7 +959,7 @@ const pages = [
       <p class="narr">終於到山頂了！戴着眼鏡的紫色平行四邊形——<b>阿平爺爺</b>張開雙手迎接他們。</p>
       <div class="scene home"><div class="stage">${chara('rect',{tie:true},'方方')}${chara('para',{glasses:true,parallel:true,size:200},'阿平爺爺','wiggle')}${chara('square',{hair:true},'小正')}</div></div>
       <div class="bubble">方方：「爺爺！我有四個直角，小正不但有直角而且四邊相等，但你身子斜斜的沒有直角，為什麼我們都是你的晚輩呢？」</div>
-      <div class="bubble">爺爺：「哈哈！因為我們家族的祖傳特徵只有兩個：<b>① 四條邊</b>、<b>② 兩組對邊分別平行</b>。你們都繼承了這兩個特徵，只是各自長出了新特點！」</div>
+      <div class="bubble">爺爺：「哈哈！因為我們家族的祖傳性質只有兩個：<b>① 四條邊</b>、<b>② 兩組對邊分別平行</b>。你們都繼承了這兩個性質，只是各自長出了新特點！」</div>
       ${cardCheck([[true,'四條邊'],[true,'兩組對邊分別平行'],[false,'四個直角（爺爺沒有）'],[false,'四條邊長度相等（爺爺沒有）']])}
       ${quizHTML('q7a','.r7a')}
       <div class="r7a hidden">${quizHTML('q7b','#nextBtn')}</div>
@@ -710,7 +970,7 @@ const pages = [
     narr: '阿平爺爺展開家族大族譜圈圈。最外圈是平行四邊形，中間圈是長方形，最內圈是正方形。所有正方形都是長方形，所有長方形都是平行四邊形。',
     render: () => `
       <h2 class="pagetitle">第八章：家族大族譜 🌳</h2>
-      <div class="bubble">阿平爺爺：「看看我們的三層家族圈圈，內圈的孩子擁有外圈長輩的<b>全部</b>特徵！」</div>
+      <div class="bubble">阿平爺爺：「看看我們的三層家族圈圈，內圈的孩子擁有外圈長輩的<b>全部</b>性質！」</div>
       <div class="nest n1"><span class="lbl">🟪 平行四邊形（阿平爺爺）<small>（四條邊・兩組對邊分別平行）</small></span>
         <div class="nest n2"><span class="lbl">🟦 長方形（方方）<small>（四條邊・兩組對邊分別平行・四個直角）</small></span>
           <div class="nest n3"><span class="lbl">🟧 正方形（小正）<small>（四條邊・兩組對邊分別平行・四個直角・四條邊長度相等）</small></span></div>
@@ -783,9 +1043,7 @@ function goToPage(n) {
     ).join('');
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-  const readBtn = document.getElementById('readBtn');
-  if (readBtn) readBtn.textContent = '🔊 朗讀';
+  stopSpeech();
 }
 
 function renderHeroFeature() {
@@ -825,7 +1083,7 @@ function renderSortItem() {
     <div class="sort-container text-center">
       <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
         <span class="font-bold text-blue-900">第 ${state.sortIdx + 1} / ${SORT_ITEMS.length} 位鄰居 — 他是……？</span>
-        <button type="button" class="btn" data-action="hint" style="padding:4px 12px; font-size:0.9rem; min-height:36px;">🔍 顯示特徵記號</button>
+        <button type="button" class="btn" data-action="hint" style="padding:4px 12px; font-size:0.9rem; min-height:36px;">🔍 顯示性質記號</button>
       </div>
       <div class="stage flex justify-center py-4" id="sortStage">${chara(it.key, { ...it.o, size: 160 }, '？')}</div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
@@ -880,6 +1138,19 @@ function confetti() {
    ========================================== */
 function initApp() {
   document.addEventListener('click', e => {
+    const bubbleEl = e.target.closest('.bubble');
+    if (bubbleEl && !e.target.closest('button')) {
+      const seg = parseBubbleSpeech(bubbleEl);
+      speakSequence([seg], null);
+      return;
+    }
+
+    const letterEl = e.target.closest('.letter');
+    if (letterEl && !e.target.closest('button')) {
+      speakSequence([{ role: '阿平爺爺', text: letterEl.innerText, el: letterEl }], null);
+      return;
+    }
+
     const t = e.target.closest('button');
     if (!t) return;
 
@@ -889,7 +1160,7 @@ function initApp() {
     if (t.dataset.path) { state.path = t.dataset.path; playSound(true); goToPage(state.page + 1); return; }
     if (t.dataset.switchPath) { state.path = t.dataset.switchPath; playSound(true); goToPage(state.page); return; }
 
-    // 第一章：特徵探究按鈕
+    // 第一章：性質探究按鈕
     if (t.dataset.feature) {
       const f = t.dataset.feature;
       state.seen.add(f);
@@ -901,7 +1172,7 @@ function initApp() {
         const nextBtnEl = document.getElementById('nextBtn');
         if (nextBtnEl) nextBtnEl.classList.remove('hidden');
         const featHint = document.getElementById('featHint');
-        if (featHint) featHint.textContent = '三個特徵都觀察過囉，做得好！👍';
+        if (featHint) featHint.textContent = '三個性質都觀察過囉，做得好！👍';
         playSound(true);
       }
       return;
@@ -923,7 +1194,7 @@ function initApp() {
       return;
     }
 
-    // 第九章：分類挑戰提示特徵
+    // 第九章：分類挑戰提示性質
     if (t.dataset.action === 'hint') {
       const it = SORT_ITEMS[state.sortIdx];
       const sortStage = document.getElementById('sortStage');
@@ -1005,32 +1276,45 @@ function initApp() {
     }
   });
 
-  // 廣東話語音朗讀（支援播放／停止切換）
+  // 廣東話語音朗讀（旁白與對話多聲線）
   const readBtn = document.getElementById('readBtn');
+  const readDialogBtn = document.getElementById('readDialogBtn');
+
+  if ('speechSynthesis' in window) {
+    speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
+  }
+
   if (readBtn) {
-    if ('speechSynthesis' in window) {
-      speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
-    }
     readBtn.onclick = () => {
-      if (!('speechSynthesis' in window)) return;
-      if (speechSynthesis.speaking) {
-        speechSynthesis.cancel();
-        readBtn.textContent = '🔊 朗讀';
-        return;
-      }
-      speechSynthesis.cancel();
       const p = pages[state.page];
       const txt = typeof p.narr === 'function' ? p.narr() : p.narr;
-      const u = new SpeechSynthesisUtterance(txt);
-      u.lang = 'zh-HK';
-      u.rate = 0.9;
-      const voices = speechSynthesis.getVoices();
-      const v = voices.find(v => v.lang.replace('_', '-') === 'zh-HK') || voices.find(v => v.lang.startsWith('zh'));
-      if (v) u.voice = v;
-      u.onstart = () => { readBtn.textContent = '⏹️ 停止'; };
-      u.onend = () => { readBtn.textContent = '🔊 朗讀'; };
-      u.onerror = () => { readBtn.textContent = '🔊 朗讀'; };
-      speechSynthesis.speak(u);
+      speakSequence([{ role: '旁白', text: txt, el: null }], readBtn);
+    };
+  }
+
+  if (readDialogBtn) {
+    readDialogBtn.onclick = () => {
+      const pageEl = document.getElementById('page');
+      if (!pageEl) return;
+      const bubbles = Array.from(pageEl.querySelectorAll('.bubble:not(.hidden)'));
+      let segments = [];
+
+      if (bubbles.length > 0) {
+        segments = bubbles.map(b => parseBubbleSpeech(b));
+      } else {
+        const letter = pageEl.querySelector('.letter');
+        const qTitle = pageEl.querySelector('.quiz-card h3');
+        if (letter) {
+          segments = [{ role: '阿平爺爺', text: letter.innerText, el: letter }];
+        } else if (qTitle) {
+          segments = [{ role: '旁白', text: qTitle.innerText.replace('🤔', ''), el: null }];
+        } else {
+          const p = pages[state.page];
+          const txt = typeof p.narr === 'function' ? p.narr() : p.narr;
+          segments = [{ role: '旁白', text: txt, el: null }];
+        }
+      }
+      speakSequence(segments, readDialogBtn);
     };
   }
 
